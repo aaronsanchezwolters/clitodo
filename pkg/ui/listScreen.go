@@ -1,7 +1,4 @@
-// Package list provides a feature-rich Bubble Tea component for browsing
-// a general purpose list of items. It features optional filtering, pagination,
-// help, status messages, and a spinner to indicate activity.
-package views
+package ui
 
 import (
 	"fmt"
@@ -21,14 +18,13 @@ import (
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
 
-	"clitodo/cmd"
 	"clitodo/pkg/domain"
-	"clitodo/pkg/storage"
+	"clitodo/pkg/repository"
 )
 
 type ItemDelegate interface {
 	// Render renders the item's view.
-	Render(w io.Writer, m ListScreen, index int, item domain.Item)
+	Render(w io.Writer, m ListScreen, index int, item domain.Task)
 
 	// Height is the height of the list item.
 	Height() int
@@ -45,14 +41,14 @@ type ItemDelegate interface {
 
 type filteredItem struct {
 	index   int         // index in the unfiltered list
-	item    domain.Item // item matched
+	item    domain.Task // item matched
 	matches []int       // rune indices of matched items
 }
 
 type filteredItems []filteredItem
 
-func (f filteredItems) items() []domain.Item {
-	agg := make([]domain.Item, len(f))
+func (f filteredItems) items() []domain.Task {
+	agg := make([]domain.Task, len(f))
 	for i, v := range f {
 		agg[i] = v.item
 	}
@@ -141,11 +137,11 @@ type ListScreen struct {
 	itemNamePlural   string
 
 	Title             string
-	Styles            cmd.Styles
+	Styles            Styles
 	InfiniteScrolling bool
 
 	// Key mappings for navigating the list.
-	KeyMap cmd.KeyMap
+	KeyMap KeyMap
 
 	// Filter is used to filter the list.
 	Filter FilterFunc
@@ -178,7 +174,7 @@ type ListScreen struct {
 	statusMessageTimer *time.Timer
 
 	// The master set of items we're working with.
-	items []domain.Item
+	items []domain.Task
 
 	// Filtered items we're currently displaying. Filtering, toggles and so on
 	// will alter this slice so we can show what is relevant. For that reason,
@@ -186,14 +182,20 @@ type ListScreen struct {
 	filteredItems filteredItems
 
 	delegate ItemDelegate
+
+	taskRepository repository.TaskRepository
 }
 
 // NewListScreen returns a new model with sensible defaults.
-func NewListScreen() *ListScreen {
-	items := getTasks()
+func NewListScreen(taskRepository repository.TaskRepository, id uint) *ListScreen {
+	items, err := taskRepository.GetTaskByListId(id)
+	if err != nil {
+		panic("error")
+	}
+
 	var delegate ItemDelegate = NewDefaultDelegate()
 
-	styles := cmd.DefaultStyles()
+	styles := DefaultStyles()
 
 	sp := spinner.New()
 	sp.Spinner = spinner.Line
@@ -220,20 +222,21 @@ func NewListScreen() *ListScreen {
 		itemNameSingular:      "item",
 		itemNamePlural:        "items",
 		filteringEnabled:      true,
-		KeyMap:                cmd.DefaultKeyMap(),
+		KeyMap:                DefaultKeyMap(),
 		Filter:                DefaultFilter,
 		Styles:                styles,
 		Title:                 "Todo List",
 		FilterInput:           filterInput,
 		StatusMessageLifetime: time.Second,
 
-		width:     0,
-		height:    0,
-		delegate:  delegate,
-		items:     items,
-		Paginator: p,
-		spinner:   sp,
-		Help:      help.New(),
+		width:          0,
+		height:         0,
+		delegate:       delegate,
+		items:          items,
+		Paginator:      p,
+		spinner:        sp,
+		Help:           help.New(),
+		taskRepository: taskRepository,
 	}
 
 	m.updatePagination()
@@ -363,12 +366,12 @@ func (m ListScreen) ShowHelp() bool {
 }
 
 // Items returns the items in the list.
-func (m ListScreen) Items() []domain.Item {
+func (m ListScreen) Items() []domain.Task {
 	return m.items
 }
 
 // SetItems sets the items available in the list. This returns a command.
-func (m *ListScreen) SetItems(i []domain.Item) tea.Cmd {
+func (m *ListScreen) SetItems(i []domain.Task) tea.Cmd {
 	var cmd tea.Cmd
 	m.items = i
 
@@ -399,7 +402,7 @@ func (m *ListScreen) ResetFilter() {
 }
 
 // SetItem replaces an item at the given index. This returns a command.
-func (m *ListScreen) SetItem(index int, item domain.Item) tea.Cmd {
+func (m *ListScreen) SetItem(index int, item domain.Task) tea.Cmd {
 	var cmd tea.Cmd
 	m.items[index] = item
 
@@ -411,29 +414,6 @@ func (m *ListScreen) SetItem(index int, item domain.Item) tea.Cmd {
 	return cmd
 }
 
-// InsertItem inserts an item at the given index. If the index is out of the upper bound,
-// the item will be appended. This returns a command.
-func (m *ListScreen) InsertItem(index int, item domain.Item) tea.Cmd {
-	var cmd tea.Cmd
-	m.items = insertItemIntoSlice(m.items, item, index)
-
-	if m.filterState != Unfiltered {
-		cmd = filterItems(*m)
-	}
-
-	m.updatePagination()
-	m.updateKeybindings()
-	return cmd
-}
-
-// RemoveItem removes an item at the given index. If the index is out of bounds
-// this will be a no-op. O(n) complexity, which probably won't matter in the
-// case of a TUI.
-func (m *ListScreen) RemoveItem(index int) {
-	m.items = removeItemFromSlice(m.items, index)
-	m.updatePagination()
-}
-
 // SetDelegate sets the item delegate.
 func (m *ListScreen) SetDelegate(d ItemDelegate) {
 	m.delegate = d
@@ -441,7 +421,7 @@ func (m *ListScreen) SetDelegate(d ItemDelegate) {
 }
 
 // VisibleItems returns the total items available to be shown.
-func (m ListScreen) VisibleItems() []domain.Item {
+func (m ListScreen) VisibleItems() []domain.Task {
 	if m.filterState != Unfiltered {
 		return m.filteredItems.items()
 	}
@@ -449,15 +429,36 @@ func (m ListScreen) VisibleItems() []domain.Item {
 }
 
 // SelectedItem returns the current selected item in the list.
-func (m ListScreen) SelectedItem() *domain.Item {
+func (m ListScreen) SelectedItem() (*domain.Task, error) {
 	i := m.Index()
 
 	items := m.VisibleItems()
 	if i < 0 || len(items) == 0 || len(items) <= i {
-		return nil
+		return nil, fmt.Errorf("no item selected")
 	}
 
-	return &items[i]
+	return &items[i], nil
+}
+
+func (m *ListScreen) RemoveSelectedItem() {
+	i := m.Index()
+	items := m.VisibleItems()
+
+	if i < 0 || len(items) == 0 || i >= len(items) {
+		return
+	}
+
+	// You need the actual index in the backing slice,
+	// not just the visible index, if you support paging/filtering.
+	selected := items[i]
+
+	// Find the index of `selected` in the backing slice
+	for j, t := range m.items {
+		if t.Id == selected.Id { // or any unique field
+			m.items = append(m.items[:j], m.items[j+1:]...)
+			break
+		}
+	}
 }
 
 // MatchesForItem returns rune positions matched by the current filter, if any.
@@ -817,7 +818,7 @@ func (m *ListScreen) Init() tea.Cmd {
 }
 
 func addTask() tea.Msg {
-	return cmd.AddTaskTrigger(true)
+	return AddTaskTrigger(true)
 }
 
 // Update is the Bubble Tea update loop.
@@ -826,26 +827,29 @@ func (m *ListScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		if msg.String() == "ctrl+a" {
+		switch {
+		case key.Matches(msg, m.KeyMap.TriggerAddTaskScreen):
 			return m, addTask
-		}
-		if msg.String() == "ctrl+d" {
-			m.RemoveItem(m.Cursor())
-			var itemRepository storage.FileItemStorage = storage.NewFileItemRepository()
-			itemRepository.StoreItemsState(m.Items())
-		}
-		if msg.String() == "enter" {
-			var item *domain.Item = m.SelectedItem()
-			item.ItemCompleted = !item.ItemCompleted
-			var itemRepository storage.FileItemStorage = storage.NewFileItemRepository()
-			itemRepository.StoreItemsState(m.Items())
+		case key.Matches(msg, m.KeyMap.DeleteItem):
+			item, err := m.SelectedItem()
+			if err == nil {
+				m.taskRepository.DeleteTask(*item)
+				m.RemoveSelectedItem()
+			}
+		case key.Matches(msg, m.KeyMap.SelectItem):
+			item, err := m.SelectedItem()
+			if err == nil {
+				item.ItemCompleted = !item.ItemCompleted
+				m.taskRepository.UpdateTask(*item)
+			}
 		}
 
-	case cmd.TaskAdded:
-		position := m.Cursor()
-		m.InsertItem(position+1, msg.Item)
-		var itemRepository storage.FileItemStorage = storage.NewFileItemRepository()
-		itemRepository.StoreItemsState(m.Items())
+	case TaskAdded:
+		task, err := m.taskRepository.CreateTask(msg.Item)
+		if err != nil {
+			return m, tea.Batch(cmds...)
+		}
+		m.items = append(m.items, task)
 		return m, tea.Batch(cmds...)
 
 	case tea.WindowSizeMsg:
@@ -874,17 +878,6 @@ func (m *ListScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	return m, tea.Batch(cmds...)
-}
-
-func getTasks() []domain.Item {
-	var itemRepository storage.FileItemStorage = storage.NewFileItemRepository()
-
-	items, err := itemRepository.GetItems()
-	if err != nil {
-		return []domain.Item{}
-	}
-
-	return items
 }
 
 // Updates for when a user is browsing the list.
@@ -951,24 +944,6 @@ func (m *ListScreen) handleBrowsing(msg tea.Msg) tea.Cmd {
 			m.Help.ShowAll = !m.Help.ShowAll
 			m.updatePagination()
 		}
-	case tea.BatchMsg:
-	case tea.BlurMsg:
-	case tea.Cmd:
-	case tea.ExecCallback:
-	case tea.FocusMsg:
-	case tea.Key:
-	case tea.KeyType:
-	case tea.MouseAction:
-	case tea.MouseButton:
-	case tea.MouseEvent:
-	case tea.MouseEventType:
-	case tea.MouseMsg:
-	case tea.Program:
-	case tea.ProgramOption:
-	case tea.QuitMsg:
-	case tea.ResumeMsg:
-	case tea.SuspendMsg:
-	case tea.WindowSizeMsg:
 	default:
 		//panic(fmt.Sprintf("unexpected tea.Msg: %#v", msg))
 	}
@@ -1189,7 +1164,7 @@ func (m ListScreen) titleView() string {
 		// Status message
 		if m.filterState != Filtering {
 			view += "  " + m.statusMessage
-			view = ansi.Truncate(view, m.width-spinnerWidth, cmd.Ellipsis)
+			view = ansi.Truncate(view, m.width-spinnerWidth, Ellipsis)
 		}
 	}
 
@@ -1344,14 +1319,14 @@ func filterItems(m ListScreen) tea.Cmd {
 	}
 }
 
-func insertItemIntoSlice(items []domain.Item, item domain.Item, index int) []domain.Item {
+func insertItemIntoSlice(items []domain.Task, item domain.Task, index int) []domain.Task {
 	if len(items) == 0 {
 		return append(items, item)
 	}
-	return append(items[:index], append([]domain.Item{item}, items[index:]...)...)
+	return append(items[:index], append([]domain.Task{item}, items[index:]...)...)
 }
 
-func removeItemFromSlice(i []domain.Item, index int) []domain.Item {
+func removeItemFromSlice(i []domain.Task, index int) []domain.Task {
 	if index >= len(i) {
 		return i
 	}

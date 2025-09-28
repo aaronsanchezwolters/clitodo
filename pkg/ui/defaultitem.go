@@ -1,4 +1,4 @@
-package views
+package ui
 
 import (
 	"fmt"
@@ -9,7 +9,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"clitodo/cmd"
 	"clitodo/pkg/domain"
 )
 
@@ -127,7 +126,7 @@ func (d DefaultDelegate) Update(msg tea.Msg, m *ListScreen) tea.Cmd {
 }
 
 // Render prints an item.
-func (d DefaultDelegate) Render(w io.Writer, m ListScreen, index int, item domain.Item) {
+func (d DefaultDelegate) Render(w io.Writer, m ListScreen, index int, item domain.Task) {
 	var (
 		title        string
 		matchedRunes []int
@@ -148,7 +147,7 @@ func (d DefaultDelegate) Render(w io.Writer, m ListScreen, index int, item domai
 
 	// Prevent text from exceeding list width
 	textwidth := m.width - s.NormalTitle.GetPaddingLeft() - s.NormalTitle.GetPaddingRight()
-	title = ansi.Truncate(title, textwidth, cmd.Ellipsis)
+	title = ansi.Truncate(title, textwidth, Ellipsis)
 
 	// Conditions
 	var (

@@ -1,9 +1,8 @@
-package views
+package ui
 
 import (
 	"fmt"
 
-	"clitodo/cmd"
 	"clitodo/pkg/domain"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -13,7 +12,7 @@ import (
 
 type addTaskScreen struct {
 	textInput textinput.Model
-	KeyMap    cmd.KeyMap
+	KeyMap    KeyMap
 }
 
 func NewAddTaskScreen() addTaskScreen {
@@ -25,7 +24,7 @@ func NewAddTaskScreen() addTaskScreen {
 
 	return addTaskScreen{
 		textInput: ti,
-		KeyMap:    cmd.DefaultKeyMap(),
+		KeyMap:    DefaultKeyMap(),
 	}
 }
 
@@ -37,7 +36,7 @@ func (m addTaskScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		if key.Matches(msg, m.KeyMap.AddTask) { //"enter"
+		if key.Matches(msg, m.KeyMap.AcceptWhileAddTask) {
 			return m, enterTask(m)
 		}
 	}
@@ -56,6 +55,6 @@ func (m addTaskScreen) View() string {
 func enterTask(m addTaskScreen) tea.Cmd {
 	return func() tea.Msg {
 		item := domain.NewItem(m.textInput.Value())
-		return cmd.TaskAdded{IsSucces: true, Item: item}
+		return TaskAdded{IsSucces: true, Item: item}
 	}
 }

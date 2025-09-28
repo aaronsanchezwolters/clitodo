@@ -1,4 +1,4 @@
-package cmd
+package ui
 
 import "github.com/charmbracelet/bubbles/key"
 
@@ -6,7 +6,19 @@ import "github.com/charmbracelet/bubbles/key"
 // is used to render the menu.
 type KeyMap struct {
 	// AddTaskScreen
-	AddTask key.Binding
+	AcceptWhileAddTask key.Binding
+
+	//TriggerAddTaskScreen
+	TriggerAddTaskScreen key.Binding
+
+	//SelectItem
+	SelectItem key.Binding
+
+	//Delete Item
+	DeleteItem key.Binding
+
+	//Menu
+	ToggleMenu key.Binding
 
 	// Keybindings used when browsing the list.
 	CursorUp     key.Binding
@@ -38,10 +50,34 @@ type KeyMap struct {
 // DefaultKeyMap returns a default set of keybindings.
 func DefaultKeyMap() KeyMap {
 	return KeyMap{
+		//Menu
+		ToggleMenu: key.NewBinding(
+			key.WithKeys("tab"),
+			key.WithHelp("tab", "navigate menu"),
+		),
+
 		//AddTaskScreen
-		AddTask: key.NewBinding(
+		AcceptWhileAddTask: key.NewBinding(
 			key.WithKeys("enter"),
-			key.WithHelp("enter", "add task"),
+			key.WithHelp("enter", "accept create task"),
+		),
+
+		//SelectItem
+		SelectItem: key.NewBinding(
+			key.WithKeys("enter"),
+			key.WithHelp("enter", "enable/disable task"),
+		),
+
+		//TriggerAddTaskScreen
+		TriggerAddTaskScreen: key.NewBinding(
+			key.WithKeys("ctrl+a"),
+			key.WithHelp("ctrl + a", "create task"),
+		),
+
+		//Delete Item
+		DeleteItem: key.NewBinding(
+			key.WithKeys("ctrl+d"),
+			key.WithHelp("ctrl + d", "delete task"),
 		),
 
 		// Browsing.
